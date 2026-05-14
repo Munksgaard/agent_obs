@@ -83,6 +83,8 @@ defmodule AgentObs.Handlers.Phoenix.Translator do
     |> maybe_add("ai.model.provider", extract_provider(metadata.model))
     |> Map.merge(flatten_input_messages(metadata[:input_messages]))
     |> maybe_add("input.value", extract_llm_input_text(metadata[:input_messages]))
+    |> Map.merge(flatten_tool_definitions(metadata[:tools]))
+    |> maybe_add_provider_tools(metadata[:provider_options])
   end
 
   def from_start_metadata(:chain, metadata) do
@@ -268,6 +270,86 @@ defmodule AgentObs.Handlers.Phoenix.Translator do
       |> maybe_add("#{tool_prefix}.function.arguments", encode_json(function_args))
     end)
   end
+
+  defp flatten_tool_definitions(nil), do: %{}
+  defp flatten_tool_definitions([]), do: %{}
+
+  defp flatten_tool_definitions(tools) when is_list(tools) do
+    tools
+    |> Enum.map(&sanitize_tool_for_span/1)
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] ->
+        %{}
+
+      sanitized ->
+        indexed =
+          sanitized
+          |> Enum.with_index()
+          |> Enum.reduce(%{}, fn {tool, idx}, acc ->
+            acc
+            |> maybe_add("llm.tools.#{idx}.tool.json_schema", encode_json(tool))
+          end)
+
+        Map.put(indexed, "gen_ai.request.tools", encode_json(sanitized))
+    end
+  end
+
+  defp flatten_tool_definitions(_), do: %{}
+
+  defp sanitize_tool_for_span(tool) when is_map(tool) do
+    name = Map.get(tool, :name) || Map.get(tool, "name")
+    description = Map.get(tool, :description) || Map.get(tool, "description")
+    schema = Map.get(tool, :parameter_schema) || Map.get(tool, "parameter_schema")
+
+    if name do
+      %{name: name, description: description, parameter_schema: sanitize_schema(schema)}
+      |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+      |> Map.new()
+    else
+      nil
+    end
+  end
+
+  defp sanitize_tool_for_span(_), do: nil
+
+  defp sanitize_schema(schema) when is_list(schema) do
+    if Keyword.keyword?(schema) do
+      Map.new(schema, fn {key, value} -> {key, sanitize_schema(value)} end)
+    else
+      Enum.map(schema, &sanitize_schema/1)
+    end
+  end
+
+  defp sanitize_schema(schema) when is_map(schema), do: schema
+  defp sanitize_schema(schema), do: schema
+
+  defp maybe_add_provider_tools(attrs, nil), do: attrs
+
+  defp maybe_add_provider_tools(attrs, provider_options) do
+    provider_options
+    |> extract_provider_tool_names()
+    |> case do
+      [] -> attrs
+      names -> Map.put(attrs, "llm.provider_tools", encode_json(names))
+    end
+  end
+
+  defp extract_provider_tool_names(opts) when is_list(opts) do
+    Enum.flat_map(opts, fn
+      {:google_grounding, %{enable: true}} -> ["google_search_retrieval"]
+      {:google_grounding, true} -> ["google_search_retrieval"]
+      {:url_context, %{enable: true}} -> ["url_context"]
+      {:url_context, true} -> ["url_context"]
+      _ -> []
+    end)
+  end
+
+  defp extract_provider_tool_names(opts) when is_map(opts) do
+    opts |> Map.to_list() |> extract_provider_tool_names()
+  end
+
+  defp extract_provider_tool_names(_), do: []
 
   defp add_tool_arguments(attrs, nil), do: attrs
 

@@ -223,8 +223,13 @@ defmodule AgentObs.ReqLLM do
     model_string = normalize_model_string(model)
     messages_list = normalize_messages(messages)
 
+    start_metadata =
+      %{input_messages: messages_list, type: "chat"}
+      |> maybe_add_tools(opts)
+      |> maybe_add_provider_options(opts)
+
     result =
-      AgentObs.trace_llm(model_string, %{input_messages: messages_list, type: "chat"}, fn ->
+      AgentObs.trace_llm(model_string, start_metadata, fn ->
         case ReqLLM.generate_text(model, messages, opts) do
           {:ok, response} ->
             # Extract metadata from response
@@ -353,10 +358,15 @@ defmodule AgentObs.ReqLLM do
     model_string = normalize_model_string(model)
     messages_list = normalize_messages(messages)
 
+    start_metadata =
+      %{input_messages: messages_list, type: "chat", schema: schema}
+      |> maybe_add_tools(opts)
+      |> maybe_add_provider_options(opts)
+
     result =
       AgentObs.trace_llm(
         model_string,
-        %{input_messages: messages_list, type: "chat", schema: schema},
+        start_metadata,
         fn ->
           case ReqLLM.generate_object(model, messages, schema, opts) do
             {:ok, response} ->
@@ -500,9 +510,14 @@ defmodule AgentObs.ReqLLM do
     # Extract messages list for metadata
     messages_list = normalize_messages(messages)
 
+    start_metadata =
+      %{input_messages: messages_list, type: "chat"}
+      |> maybe_add_tools(opts)
+      |> maybe_add_provider_options(opts)
+
     # Instrument the LLM call
     result =
-      AgentObs.trace_llm(model_string, %{input_messages: messages_list, type: "chat"}, fn ->
+      AgentObs.trace_llm(model_string, start_metadata, fn ->
         case ReqLLM.stream_text(model, messages, opts) do
           {:ok, stream_response} ->
             # Consume stream to collect metadata, but create a new stream for return
@@ -614,11 +629,16 @@ defmodule AgentObs.ReqLLM do
     model_string = normalize_model_string(model)
     messages_list = normalize_messages(messages)
 
+    start_metadata =
+      %{input_messages: messages_list, type: "chat", schema: schema}
+      |> maybe_add_tools(opts)
+      |> maybe_add_provider_options(opts)
+
     # Instrument the LLM call
     result =
       AgentObs.trace_llm(
         model_string,
-        %{input_messages: messages_list, type: "chat", schema: schema},
+        start_metadata,
         fn ->
           case ReqLLM.stream_object(model, messages, schema, opts) do
             {:ok, stream_response} ->
@@ -935,5 +955,21 @@ defmodule AgentObs.ReqLLM do
     # For stream_object, the object is typically in the :object field of metadata
     # If not present, return an empty map
     Map.get(metadata, :object, %{})
+  end
+
+  defp maybe_add_tools(metadata, opts) do
+    case Keyword.get(opts, :tools) do
+      nil -> metadata
+      [] -> metadata
+      tools -> Map.put(metadata, :tools, tools)
+    end
+  end
+
+  defp maybe_add_provider_options(metadata, opts) do
+    case Keyword.get(opts, :provider_options) do
+      nil -> metadata
+      [] -> metadata
+      provider_options -> Map.put(metadata, :provider_options, provider_options)
+    end
   end
 end

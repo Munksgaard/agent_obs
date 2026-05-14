@@ -179,6 +179,8 @@ defmodule AgentObs.JidoTracer do
         model: metadata[:model] || "unknown"
       }
       |> maybe_put(:iteration, metadata[:iteration])
+      |> maybe_put(:tools, metadata[:tools])
+      |> maybe_put(:provider_options, metadata[:provider_options])
 
     # Prefer input_messages, fall back to extracting from conversation
     messages =
